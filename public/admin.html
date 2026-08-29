@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Panel admina</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <div id="loginView" class="card">
+        <h1>Panel admina</h1>
+        <form id="loginForm">
+          <div class="form-grid">
+            <div>
+              <label for="loginUsername">Login</label>
+              <input id="loginUsername" name="username" type="text" required />
+            </div>
+            <div>
+              <label for="loginPassword">Hasło</label>
+              <input id="loginPassword" name="password" type="password" required />
+            </div>
+          </div>
+          <div style="margin-top:20px; display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+            <button type="submit">Zaloguj</button>
+          </div>
+          <div id="loginAlert" class="alert"></div>
+        </form>
+      </div>
+
+      <div id="adminView" class="hidden">
+        <div class="topbar">
+          <div>
+            <h1>Panel administratora</h1>
+            <div id="adminWelcome" class="muted">Witaj, admin</div>
+          </div>
+          <div class="inline-actions">
+            <button id="logoutBtn" class="secondary">Wyloguj</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <section class="card">
+            <h2>Generowanie jednorazowego linku</h2>
+            <div class="form-grid">
+              <div>
+                <label for="inviteHours">Liczba godzin ważności</label>
+                <input id="inviteHours" type="number" min="1" max="720" value="24" />
+              </div>
+            </div>
+            <div style="margin-top:16px; display:flex; gap:12px; flex-wrap:wrap;">
+              <button id="generateInviteBtn">Wygeneruj link</button>
+            </div>
+            <div id="inviteAlert" class="alert"></div>
+            <div id="inviteResult" class="hidden" style="margin-top:18px;">
+              <h3>Link</h3>
+              <input id="generatedLink" type="text" readonly />
+            </div>
+          </section>
+
+          <section class="card">
+            <h2>Zmień dane administratora</h2>
+            <form id="adminSettingsForm">
+              <div class="form-grid">
+                <div>
+                  <label for="newAdminUsername">Nowy login</label>
+                  <input id="newAdminUsername" type="text" required />
+                </div>
+                <div>
+                  <label for="newAdminPassword">Nowe hasło</label>
+                  <input id="newAdminPassword" type="password" required />
+                </div>
+              </div>
+              <div style="margin-top:16px; display:flex; gap:12px; flex-wrap:wrap;">
+                <button type="submit">Zapisz zmiany</button>
+              </div>
+              <div id="settingsAlert" class="alert"></div>
+            </form>
+          </section>
+        </div>
+
+        <section class="card" style="margin-top:24px;">
+          <h2>Lista linków</h2>
+          <div id="invitesContainer"></div>
+        </section>
+
+        <section class="card" style="margin-top:24px;">
+          <h2>Konta użytkowników</h2>
+          <div id="profilesContainer"></div>
+        </section>
+
+        <section class="card" style="margin-top:24px;">
+          <h2>Logi profili</h2>
+          <div id="logsContainer"></div>
+        </section>
+      </div>
+    </div>
+
+    <script>
+      const loginView = document.getElementById('loginView');
+      const adminView = document.getElementById('adminView');
+      const loginForm = document.getElementById('loginForm');
+      const loginAlert = document.getElementById('loginAlert');
+      const adminWelcome = document.getElementById('adminWelcome');
+      const generateInviteBtn = document.getElementById('generateInviteBtn');
+      const inviteAlert = document.getElementById('inviteAlert');
+      const inviteResult = document.getElementById('inviteResult');
+      const generatedLink = document.getElementById('generatedLink');
+      const invitesContainer = document.getElementById('invitesContainer');
+      const profilesContainer = document.getElementById('profilesContainer');
+      const logsContainer = document.getElementById('logsContainer');
+
+      function showAlert(element, message, type) {
+        element.textContent = message;
+        element.className = `alert show ${type}`;
+      }
+
+      function hideAlert(element) {
+        element.textContent = '';
+        element.className = 'alert';
+      }
+
+      async function fetchJson(url, options = {}) {
+        const response = await fetch(url, {
+          headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+          ...options,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Request failed');
+        return data;
+      }
+
+      async function checkAdminSession() {
+        try {
+          const data = await fetchJson('/api/admin/me');
+          if (data && data.ok) {
+            loginView.classList.add('hidden');
+            adminView.classList.remove('hidden');
+            adminWelcome.textContent = `Witaj, ${data.username}`;
+            await loadInvites();
+            await loadProfiles();
+            await loadLogs();
+            return;
+          }
+        } catch (error) {
+          loginView.classList.remove('hidden');
+          adminView.classList.add('hidden');
+        }
+      }
+
+      loginForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const username = document.getElementById('loginUsername').value;
+        const password = document.getElementById('loginPassword').value;
+
+        try {
+          await fetchJson('/api/admin/login', {
+            method: 'POST',
+            body: JSON.stringify({ username, password }),
+          });
+          hideAlert(loginAlert);
+          await checkAdminSession();
+        } catch (error) {
+          showAlert(loginAlert, error.message, 'error');
+        }
+      });
+
+      document.getElementById('logoutBtn').addEventListener('click', async () => {
+        try {
+          await fetchJson('/api/admin/logout', { method: 'POST' });
+          loginView.classList.remove('hidden');
+          adminView.classList.add('hidden');
+        } catch (error) {
+          console.error(error);
+        }
+      });
+
+      generateInviteBtn.addEventListener('click', async () => {
+        const hours = Number(document.getElementById('inviteHours').value || 24);
+        try {
+          const data = await fetchJson('/api/admin/invite', {
+            method: 'POST',
+            body: JSON.stringify({ expiresInHours: hours }),
+          });
+          generatedLink.value = data.url;
+          inviteResult.classList.remove('hidden');
+          showAlert(inviteAlert, 'Link wygenerowany poprawnie.', 'success');
+          await loadInvites();
+          await loadProfiles();
+        } catch (error) {
+          showAlert(inviteAlert, error.message, 'error');
+        }
+      });
+
+      document.getElementById('adminSettingsForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const username = document.getElementById('newAdminUsername').value;
+        const password = document.getElementById('newAdminPassword').value;
+
+        try {
+          const data = await fetchJson('/api/admin/change-credentials', {
+            method: 'POST',
+            body: JSON.stringify({ username, password }),
+          });
+          adminWelcome.textContent = `Witaj, ${data.username}`;
+          showAlert(document.getElementById('settingsAlert'), 'Dane admina zostały zapisane.', 'success');
+        } catch (error) {
+          showAlert(document.getElementById('settingsAlert'), error.message, 'error');
+        }
+      });
+
+      async function loadInvites() {
+        try {
+          const data = await fetchJson('/api/admin/invites');
+          const rows = data.invites || [];
+          invitesContainer.innerHTML = rows.length
+            ? `
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Token</th>
+                    <th>Status</th>
+                    <th>Utworzono</th>
+                    <th>Wygasa</th>
+                    <th>Użyto</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows.map((row) => `
+                    <tr>
+                      <td>${row.id}</td>
+                      <td>${row.token.slice(0, 12)}...</td>
+                      <td><span class="status ${row.status}">${row.status}</span></td>
+                      <td>${new Date(row.created_at).toLocaleString('pl-PL')}</td>
+                      <td>${new Date(row.expires_at).toLocaleString('pl-PL')}</td>
+                      <td>${row.used_at ? new Date(row.used_at).toLocaleString('pl-PL') : '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            `
+            : '<p class="muted">Brak zapisanych linków.</p>';
+        } catch (error) {
+          invitesContainer.innerHTML = `<p class="muted">${error.message}</p>`;
+        }
+      }
+
+      async function loadProfiles() {
+        try {
+          const data = await fetchJson('/api/admin/profiles');
+          const rows = data.profiles || [];
+          profilesContainer.innerHTML = rows.length
+            ? `
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Imię</th>
+                    <th>Nazwisko</th>
+                    <th>Email</th>
+                    <th>Status</th>
+                    <th>IP</th>
+                    <th>Akcja</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows.map((row) => `
+                    <tr>
+                      <td>${row.id}</td>
+                      <td>${row.name || '—'}</td>
+                      <td>${row.surname || '—'}</td>
+                      <td>${row.email || '—'}</td>
+                      <td><span class="status ${row.status}">${row.status}</span></td>
+                      <td>${row.ip || '—'}</td>
+                      <td>
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                          <button class="secondary" data-profile-toggle="${row.id}" data-status="${row.status}">
+                            ${row.status === 'active' ? 'Wyłącz konto' : 'Włącz konto'}
+                          </button>
+                          <button class="danger" data-profile-delete="${row.id}" style="background:#b42318; color:white;">Usuń konto</button>
+                          <div style="display:flex; gap:6px;">
+                            <input type="text" id="rename-${row.id}" value="${(row.profileName || row.name || 'Profil ' + row.id).replace(/"/g, '&quot;')}" style="min-width:120px;" />
+                            <button class="secondary" data-profile-rename="${row.id}">Zmień nazwę</button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            `
+            : '<p class="muted">Brak kont użytkowników.</p>';
+
+          profilesContainer.querySelectorAll('[data-profile-toggle]').forEach((button) => {
+            button.addEventListener('click', async () => {
+              const id = button.dataset.profileToggle;
+              const status = button.dataset.status;
+              const reason = status === 'active' ? 'disabled_by_admin' : 're-enabled_by_admin';
+              try {
+                await fetchJson(`/api/admin/profiles/${id}/toggle-status`, {
+                  method: 'POST',
+                  body: JSON.stringify({ reason }),
+                });
+                await loadProfiles();
+              } catch (error) {
+                console.error(error);
+              }
+            });
+          });
+
+          profilesContainer.querySelectorAll('[data-profile-rename]').forEach((button) => {
+            button.addEventListener('click', async () => {
+              const id = button.dataset.profileRename;
+              const input = document.getElementById(`rename-${id}`);
+              const name = input ? input.value : '';
+              try {
+                await fetchJson(`/api/admin/profiles/${id}/rename`, {
+                  method: 'POST',
+                  body: JSON.stringify({ name }),
+                });
+                await loadProfiles();
+              } catch (error) {
+                console.error(error);
+              }
+            });
+          });
+
+          profilesContainer.querySelectorAll('[data-profile-delete]').forEach((button) => {
+            button.addEventListener('click', async () => {
+              const id = button.dataset.profileDelete;
+              const confirmed = confirm('Czy na pewno usunąć to konto?');
+              if (!confirmed) return;
+
+              try {
+                await fetchJson(`/api/admin/profiles/${id}`, {
+                  method: 'DELETE',
+                });
+                await loadProfiles();
+              } catch (error) {
+                console.error(error);
+              }
+            });
+          });
+        } catch (error) {
+          profilesContainer.innerHTML = `<p class="muted">${error.message}</p>`;
+        }
+      }
+
+      async function loadLogs() {
+        try {
+          const data = await fetchJson('/api/admin/logs');
+          const rows = data.logs || [];
+          logsContainer.innerHTML = rows.length
+            ? `
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Imię</th>
+                    <th>Nazwisko</th>
+                    <th>Email</th>
+                    <th>IP</th>
+                    <th>Kraj</th>
+                    <th>Miasto</th>
+                    <th>Data</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows.map((row) => `
+                    <tr>
+                      <td>${row.id}</td>
+                      <td>${row.name || '—'}</td>
+                      <td>${row.surname || '—'}</td>
+                      <td>${row.email || '—'}</td>
+                      <td>${row.ip || '—'}</td>
+                      <td>${row.country || '—'}</td>
+                      <td>${row.city || '—'}</td>
+                      <td>${new Date(row.log_created || row.created_at).toLocaleString('pl-PL')}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            `
+            : '<p class="muted">Brak danych.</p>';
+        } catch (error) {
+          logsContainer.innerHTML = `<p class="muted">${error.message}</p>`;
+        }
+      }
+
+      checkAdminSession();
+    </script>
+  </body>
+</html>

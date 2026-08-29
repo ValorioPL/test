@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Utwórz profil</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <div class="card">
+        <h1>Utwórz profil</h1>
+        <p class="muted">Link jest jednorazowy i aktywuje profil tylko raz.</p>
+
+        <form id="profileForm">
+          <div class="form-grid">
+            <div>
+              <label for="name">Imię</label>
+              <input id="name" name="name" type="text" required />
+            </div>
+            <div>
+              <label for="surname">Nazwisko</label>
+              <input id="surname" name="surname" type="text" required />
+            </div>
+            <div>
+              <label for="email">E-mail</label>
+              <input id="email" name="email" type="email" required />
+            </div>
+            <div>
+              <label for="phone">Telefon</label>
+              <input id="phone" name="phone" type="tel" />
+            </div>
+          </div>
+
+          <div style="margin-top: 18px; display:flex; gap:12px; flex-wrap:wrap;">
+            <button type="submit">Utwórz profil</button>
+          </div>
+
+          <div id="profileAlert" class="alert"></div>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token');
+      const profileAlert = document.getElementById('profileAlert');
+      const profileForm = document.getElementById('profileForm');
+
+      function showAlert(message, type) {
+        profileAlert.textContent = message;
+        profileAlert.className = `alert show ${type}`;
+      }
+
+      async function validateInvite() {
+        if (!token) {
+          showAlert('Brak tokenu aktywacyjnego.', 'error');
+          profileForm.querySelectorAll('input, button').forEach((el) => { el.disabled = true; });
+          return false;
+        }
+
+        try {
+          const response = await fetch(`/api/profile/validate?token=${encodeURIComponent(token)}`);
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.error || 'Token jest niepoprawny lub wygasł.');
+          }
+          return true;
+        } catch (error) {
+          showAlert(error.message, 'error');
+          profileForm.querySelectorAll('input, button').forEach((el) => { el.disabled = true; });
+          return false;
+        }
+      }
+
+      profileForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+
+        if (!token) {
+          showAlert('Brak tokenu aktywacyjnego.', 'error');
+          return;
+        }
+
+        const payload = {
+          token,
+          name: document.getElementById('name').value,
+          surname: document.getElementById('surname').value,
+          email: document.getElementById('email').value,
+          phone: document.getElementById('phone').value,
+        };
+
+        try {
+          const response = await fetch('/api/profile/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.error || 'Nie udało się utworzyć profilu.');
+          }
+
+          showAlert('Profil został utworzony poprawnie.', 'success');
+          profileForm.reset();
+          profileForm.querySelectorAll('button').forEach((btn) => { btn.disabled = true; });
+        } catch (error) {
+          showAlert(error.message, 'error');
+        }
+      });
+
+      validateInvite();
+    </script>
+  </body>
+</html>

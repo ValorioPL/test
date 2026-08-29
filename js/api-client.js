@@ -1,0 +1,1 @@
+window.__apiClientReady = true; window.apiClient = { ping(){ return true; } };
